@@ -14,6 +14,9 @@
 #import "SUVersionComparisonProtocol.h"
 #import "SUStandardVersionComparator.h"
 #import "SPUUpdaterDelegate.h"
+#import "SPUUpdater.h"
+#import "SPUInstallationType.h"
+#import "SUSignatures.h"
 #import "SUHost.h"
 #import "SPUSkippedUpdate.h"
 #import "SUConstants.h"
@@ -300,6 +303,27 @@
     
     NSDate *currentDate = [NSDate date];
     
+    // A selected item is a constraint, never a hint to fall back to the latest release.
+    SUAppcastItem *requested = [(NSObject *)updater isKindOfClass:SPUUpdater.class] ? ((SPUUpdater *)updater).requestedUpdateItem : nil;
+    if (requested != nil) {
+        NSComparisonResult order = [[SUStandardVersionComparator defaultComparator] compareVersion:_host.version toVersion:requested.versionString];
+        BOOL allowed = order == NSOrderedAscending || (order == NSOrderedDescending && [_host boolForInfoDictionaryKey:@"SUAllowManualVersionSwitching"]);
+        if (!background && allowed && requested.signatures.ed25519SignatureStatus == SUSigningInputStatusPresent) {
+            SUAppcast *supported = [SUAppcastDriver filterSupportedAppcast:macOSAppcast phasedUpdateGroup:nil skippedUpdate:nil currentDate:currentDate hostVersion:_host.version versionComparator:applicationVersionComparator testOSVersion:YES testMinimumAutoupdateVersion:NO];
+            for (SUAppcastItem *item in supported.items) {
+                if ([item.versionString isEqualToString:requested.versionString] && [item.fileURL isEqual:requested.fileURL] &&
+                    [item.installationType isEqualToString:SPUInstallationTypeApplication] && !item.isInformationOnlyUpdate &&
+                    item.signatures.ed25519SignatureStatus == SUSigningInputStatusPresent &&
+                    memcmp(item.signatures.ed25519Signature, requested.signatures.ed25519Signature, 64) == 0) {
+                    [delegate didFindValidUpdateWithAppcastItem:item secondaryAppcastItem:nil];
+                    return;
+                }
+            }
+        }
+        [delegate didFailToFetchAppcastWithError:[NSError errorWithDomain:SUSparkleErrorDomain code:SUAppcastParseError userInfo:@{ NSLocalizedDescriptionKey: @"The selected build is unavailable or has changed. Refresh the version list and try again." }]];
+        return;
+    }
+
     // First filter out min/max OS version and see if there's an update that passes
     // the minimum autoupdate version. We filter out updates that fail the minimum
     // autoupdate version test because we have a preference over minor updates that can be

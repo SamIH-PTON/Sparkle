@@ -19,6 +19,7 @@ static NSString *SUSignaturesKey = @"SUSignatures";
 static NSString *SUDecryptionPasswordKey = @"SUDecryptionPassword";
 static NSString *SUInstallationTypeKey = @"SUInstallationType";
 static NSString *SUExpectedVersionKey = @"SUExpectedVersion";
+static NSString *SURequestedVersionKey = @"SURequestedVersion";
 static NSString *SUExpectedContentLength = @"SUExpectedContentLength";
 
 @implementation SPUInstallationInputData
@@ -30,6 +31,7 @@ static NSString *SUExpectedContentLength = @"SUExpectedContentLength";
 @synthesize decryptionPassword = _decryptionPassword;
 @synthesize installationType = _installationType;
 @synthesize expectedVersion = _expectedVersion;
+@synthesize requestedVersion = _requestedVersion;
 @synthesize expectedContentLength = _expectedContentLength;
 
 - (instancetype)initWithRelaunchPath:(NSString *)relaunchPath hostBundlePath:(NSString *)hostBundlePath updateURLBookmarkData:(NSData *)updateURLBookmarkData installationType:(NSString *)installationType signatures:(SUSignatures * _Nullable)signatures decryptionPassword:(nullable NSString *)decryptionPassword expectedVersion:(nonnull NSString *)expectedVersion expectedContentLength:(uint64_t)expectedContentLength
@@ -84,7 +86,14 @@ static NSString *SUExpectedContentLength = @"SUExpectedContentLength";
     NSString *expectedVersion = [decoder decodeObjectOfClass:[NSString class] forKey:SUExpectedVersionKey];
     uint64_t expectedContentLength = (uint64_t)[decoder decodeInt64ForKey:SUExpectedContentLength];
     
-    return [self initWithRelaunchPath:relaunchPath hostBundlePath:hostBundlePath updateURLBookmarkData:updateURLBookmarkData installationType:installationType signatures:signatures decryptionPassword:decryptionPassword expectedVersion:expectedVersion expectedContentLength:expectedContentLength];
+    self = [self initWithRelaunchPath:relaunchPath hostBundlePath:hostBundlePath updateURLBookmarkData:updateURLBookmarkData installationType:installationType signatures:signatures decryptionPassword:decryptionPassword expectedVersion:expectedVersion expectedContentLength:expectedContentLength];
+    if (self != nil && [decoder containsValueForKey:SURequestedVersionKey]) {
+        _requestedVersion = [decoder decodeObjectOfClass:NSString.class forKey:SURequestedVersionKey];
+        if (_requestedVersion.length == 0 || ![_requestedVersion isEqualToString:expectedVersion]) {
+            return nil;
+        }
+    }
+    return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -96,6 +105,9 @@ static NSString *SUExpectedContentLength = @"SUExpectedContentLength";
     [coder encodeObject:_signatures forKey:SUSignaturesKey];
     if (_decryptionPassword != nil) {
         [coder encodeObject:_decryptionPassword forKey:SUDecryptionPasswordKey];
+    }
+    if (_requestedVersion != nil) {
+        [coder encodeObject:_requestedVersion forKey:SURequestedVersionKey];
     }
     if (_expectedVersion != nil) {
         [coder encodeObject:_expectedVersion forKey:SUExpectedVersionKey];

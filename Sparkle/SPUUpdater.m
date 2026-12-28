@@ -85,6 +85,7 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
 @synthesize httpHeaders = _httpHeaders;
 @synthesize sessionInProgress = _sessionInProgress;
 @synthesize canCheckForUpdates = _canCheckForUpdates;
+@synthesize requestedUpdateItem = _requestedUpdateItem;
 
 - (NSURLCredential * _Nullable)clientCredential
 {
@@ -655,27 +656,41 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
 
 - (void)checkForUpdates
 {
+    [self beginManualCheckForItem:nil];
+}
+
+- (BOOL)checkForUpdateToItem:(SUAppcastItem *)item
+{
+    if (item.fileURL == nil || item.versionString.length == 0 || item.isDeltaUpdate || item.isInformationOnlyUpdate) {
+        return NO;
+    }
+    return [self beginManualCheckForItem:item];
+}
+
+- (BOOL)beginManualCheckForItem:(nullable SUAppcastItem *)item SPU_OBJC_DIRECT
+{
     if (_showingPermissionRequest || _driver.showingUpdate) {
         if ([_userDriver respondsToSelector:@selector(showUpdateInFocus)]) {
             [_userDriver showUpdateInFocus];
         }
-        return;
+        return NO;
     }
     
     if (!_startedUpdater) {
         SULog(SULogLevelError, @"Error: checkForUpdates - updater hasn't been started yet. Please call -startUpdater: first");
-        return;
+        return NO;
     }
     
     if (_sessionInProgress) {
         SULog(SULogLevelError, @"Error: -checkForUpdates called but .sessionInProgress == YES");
-        return;
+        return NO;
     }
     
     if (_driver != nil) {
-        return;
+        return NO;
     }
     
+    _requestedUpdateItem = item;
     [self setSessionInProgress:YES];
     [self setCanCheckForUpdates:NO];
     
@@ -693,6 +708,7 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
             }
         });
     }];
+    return YES;
 }
 
 - (void)checkForUpdateInformation
@@ -763,6 +779,7 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
         [self->_driver setCompletionHandler:^(BOOL __unused shouldShowUpdateImmediately, id<SPUResumableUpdate>  _Nullable __unused resumableUpdate, NSError * _Nullable error) {
             __typeof__(self) strongSelf = weakSelf;
             if (strongSelf != nil) {
+                strongSelf->_requestedUpdateItem = nil;
                 strongSelf->_driver = nil;
                 
                 [strongSelf updateLastUpdateCheckDate];
@@ -786,6 +803,11 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
         [self->_driver abortUpdateWithError:abortError];
     };
     
+    if (_requestedUpdateItem != nil && (installerInProgress || _resumableUpdate != nil)) {
+        abortUpdateDriver([NSError errorWithDomain:SUSparkleErrorDomain code:SUInstallationError userInfo:@{ NSLocalizedDescriptionKey: @"Finish the pending update before switching versions." }], YES);
+        return;
+    }
+
     // Check if the delegate wants to defer checking for updates
     id<SPUUpdaterDelegate> delegate = _delegate;
     NSError *mayCheckForUpdatesError = nil;
@@ -815,7 +837,9 @@ NSString *const SUUpdaterAppcastNotificationKey = @"SUUpdaterAppCastNotification
     [_driver setCompletionHandler:^(BOOL shouldShowUpdateImmediately, id<SPUResumableUpdate>  _Nullable resumableUpdate, NSError * _Nullable error) {
         __typeof__(self) strongSelf = weakSelf;
         if (strongSelf != nil) {
-            strongSelf->_resumableUpdate = resumableUpdate;
+            // Never carry a developer selection over into an ordinary check.
+            strongSelf->_resumableUpdate = strongSelf->_requestedUpdateItem == nil ? resumableUpdate : nil;
+            strongSelf->_requestedUpdateItem = nil;
             strongSelf->_driver = nil;
             
             [strongSelf updateLastUpdateCheckDate];

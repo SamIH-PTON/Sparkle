@@ -9,6 +9,8 @@
 #import <Foundation/Foundation.h>
 #import "SUInstallerProtocol.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class SUHost;
 @protocol SUVersionComparison;
 
@@ -21,4 +23,10 @@ SPU_OBJC_DIRECT_MEMBERS @interface SUPlainInstaller : NSObject <SUInstallerProto
  */
 - (instancetype)initWithHost:(SUHost *)host bundlePath:(NSString *)bundlePath installationPath:(NSString *)installationPath;
 
+@property (nonatomic, copy, nullable) NSString *requestedVersion;
+
++ (BOOL)canInstallVersion:(nullable NSString *)updateVersion bundleIdentifier:(nullable NSString *)bundleIdentifier forHost:(SUHost *)host requestedVersion:(nullable NSString *)requestedVersion;
+
 @end
+
+NS_ASSUME_NONNULL_END

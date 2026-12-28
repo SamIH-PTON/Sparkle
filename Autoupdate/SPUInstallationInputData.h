@@ -34,6 +34,8 @@ SPU_OBJC_DIRECT_MEMBERS @interface SPUInstallationInputData : NSObject <NSSecure
 @property (nonatomic, copy, readonly, nullable) NSString *decryptionPassword;
 @property (nonatomic, copy, readonly, nullable) NSString *expectedVersion;
 @property (nonatomic, readonly) uint64_t expectedContentLength;
+// Only set by a manual check for a specific full archive.
+@property (nonatomic, copy, nullable) NSString *requestedVersion;
 
 @end
 

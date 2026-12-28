@@ -105,6 +105,19 @@ SU_EXPORT @interface SPUUpdater : NSObject
 - (void)checkForUpdates;
 
 /**
+ Start one user-initiated check for an exact full application update from a previous appcast.
+ The feed is fetched again and must still offer the same version and archive. The selection
+ expires at the end of this check. Returns NO if the check cannot start.
+
+ Older versions require SUAllowManualVersionSwitching in the host Info.plist, a signed
+ archive and an unprivileged installation. Always confirm a downgrade with the user first.
+ */
+- (BOOL)checkForUpdateToItem:(SUAppcastItem *)item NS_SWIFT_NAME(checkForUpdate(to:));
+
+/** The explicit selection for the active manual check, or nil for normal checks. */
+@property (nonatomic, readonly, nullable) SUAppcastItem *requestedUpdateItem;
+
+/**
  Checks for updates, but does not show any UI unless an update is found.
  
  You usually do not need to call this method directly. If `automaticallyChecksForUpdates` is @c YES,

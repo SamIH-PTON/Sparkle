@@ -11,6 +11,7 @@
 #import "SUHost.h"
 #import "SUInstaller.h"
 #import "SUInstallerProtocol.h"
+#import "SUPlainInstaller.h"
 #import "SPUInstallationType.h"
 #import <unistd.h>
 
@@ -30,6 +31,66 @@
 {
     // Put teardown code here. This method is called after the invocation of each test method in the class.
     [super tearDown];
+}
+
+- (SUHost *)hostWithManualSwitching:(BOOL)enabled
+{
+    NSURL *app = [[NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString] URLByAppendingPathExtension:@"app"];
+    NSURL *contents = [app URLByAppendingPathComponent:@"Contents" isDirectory:YES];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:contents withIntermediateDirectories:YES attributes:nil error:&error]) {
+        XCTFail(@"Failed to create fixture app: %@", error);
+        return nil;
+    }
+    [self addTeardownBlock:^{
+        [NSFileManager.defaultManager removeItemAtURL:app error:NULL];
+    }];
+
+    NSMutableDictionary *info = [@{
+        @"CFBundleIdentifier": @"org.sparkle-project.SwitchTest",
+        @"CFBundleVersion": @"100",
+        @"CFBundlePackageType": @"APPL"
+    } mutableCopy];
+    if (enabled) {
+        info[@"SUAllowManualVersionSwitching"] = @YES;
+    }
+    if (![info writeToURL:[contents URLByAppendingPathComponent:@"Info.plist"] error:&error]) {
+        XCTFail(@"Failed to write fixture Info.plist: %@", error);
+        return nil;
+    }
+    NSBundle *bundle = [NSBundle bundleWithURL:app];
+    XCTAssertNotNil(bundle);
+    return bundle == nil ? nil : [[SUHost alloc] initWithBundle:bundle];
+}
+
+- (void)testOrdinaryUpdatesStillRejectDowngradesOnOptedInHost
+{
+    SUHost *host = [self hostWithManualSwitching:YES];
+    NSString *identifier = host.bundle.bundleIdentifier;
+    XCTAssertTrue([SUPlainInstaller canInstallVersion:@"101" bundleIdentifier:identifier forHost:host requestedVersion:nil]);
+    XCTAssertTrue([SUPlainInstaller canInstallVersion:@"100" bundleIdentifier:identifier forHost:host requestedVersion:nil]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:identifier forHost:host requestedVersion:nil]);
+}
+
+- (void)testExplicitDowngradeRequiresHostOptIn
+{
+    SUHost *host = [self hostWithManualSwitching:NO];
+    NSString *identifier = host.bundle.bundleIdentifier;
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:identifier forHost:host requestedVersion:@"99"]);
+    XCTAssertTrue([SUPlainInstaller canInstallVersion:@"101" bundleIdentifier:identifier forHost:host requestedVersion:@"101"]);
+}
+
+- (void)testManualSwitchRequiresExactBuildAndBundle
+{
+    SUHost *host = [self hostWithManualSwitching:YES];
+    NSString *identifier = host.bundle.bundleIdentifier;
+    XCTAssertTrue([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:identifier forHost:host requestedVersion:@"99"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:@"org.sparkle-project.Other" forHost:host requestedVersion:@"99"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"101" bundleIdentifier:@"org.sparkle-project.Other" forHost:host requestedVersion:@"101"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:identifier forHost:host requestedVersion:@"099"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"99" bundleIdentifier:identifier forHost:host requestedVersion:@"101"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"101" bundleIdentifier:identifier forHost:host requestedVersion:@"99"]);
+    XCTAssertFalse([SUPlainInstaller canInstallVersion:@"100" bundleIdentifier:identifier forHost:host requestedVersion:@"100"]);
 }
 
 #if SPARKLE_BUILD_PACKAGE_SUPPORT

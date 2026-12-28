@@ -8,6 +8,9 @@
 
 #import "AppInstaller.h"
 #import "SUInstaller.h"
+#import "SUPlainInstaller.h"
+#import "SUSignatures.h"
+#include <unistd.h>
 #import "SUUpdateValidator.h"
 #import "SULog.h"
 #import "SULog+NSError.h"
@@ -65,6 +68,7 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
     SUSignatures *_signatures;
     NSString *_relaunchPath;
     NSString *_installationType;
+    NSString *_requestedVersion;
     SPUVerifierInformation *_verifierInformation;
 
     id<SUInstallerProtocol> _installer;
@@ -203,7 +207,7 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
             // Delta, package updates, and apps with SUVerifyUpdateBeforeExtraction will require validation before extraction
             // Otherwise normal application updates are a bit more lenient allowing developers to change one of apple dev ID or EdDSA keys after extraction
             BOOL archiveTypeMustValidateBeforeExtraction = [[unarchiver class] mustValidateBeforeExtraction];
-            BOOL needsPrevalidation = verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication];
+            BOOL needsPrevalidation = _requestedVersion != nil || verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication];
 
             if (needsPrevalidation) {
                 // EdDSA signing is required, so host must have public keys
@@ -212,7 +216,7 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
                 } else {
                     // Falling back on code signing for prevalidation requires SUVerifyUpdateBeforeExtraction
                     // and that update is a regular app update, and not a delta update
-                    BOOL fallbackOnCodeSigning = (verifyBeforeExtraction && !archiveTypeMustValidateBeforeExtraction && [_installationType isEqualToString:SPUInstallationTypeApplication]);
+                    BOOL fallbackOnCodeSigning = (_requestedVersion == nil && verifyBeforeExtraction && !archiveTypeMustValidateBeforeExtraction && [_installationType isEqualToString:SPUInstallationTypeApplication]);
                     
                     success = [_updateValidator validateDownloadPathWithFallbackOnCodeSigning:fallbackOnCodeSigning error:&prevalidationError];
                 }
@@ -287,6 +291,7 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
     _decryptionPassword = nil;
     _signatures = nil;
     _relaunchPath = nil;
+    _requestedVersion = nil;
     _host = nil;
     
     NSData *archivedError = SPUArchiveRootObjectSecurely(error);
@@ -379,6 +384,17 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
                 return;
             }
             
+            // An IPC request alone must never authorize a privileged rollback or a package install.
+            if (installationData.requestedVersion != nil) {
+                if (geteuid() == 0 || ![installationType isEqualToString:SPUInstallationTypeApplication] ||
+                    ![installationData.hostBundlePath isEqualToString:installationData.relaunchPath] ||
+                    installationData.signatures.ed25519SignatureStatus != SUSigningInputStatusPresent) {
+                    [self cleanupAndExitWithStatus:EXIT_FAILURE error:[NSError errorWithDomain:SUSparkleErrorDomain code:SUValidationError userInfo:@{ NSLocalizedDescriptionKey: @"Switching versions requires a signed application installed without administrator privileges." }]];
+                    return;
+                }
+                self->_requestedVersion = installationData.requestedVersion;
+            }
+
             // This will be important later
             if (installationData.relaunchPath == nil) {
                 [self cleanupAndExitWithStatus:EXIT_FAILURE error:[NSError errorWithDomain:SUSparkleErrorDomain code:SPUInstallerError userInfo:@{ NSLocalizedDescriptionKey: @"Error: Failed to obtain relaunch path from installation data" }]];
@@ -588,6 +604,16 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
             return;
         }
         
+        if (self->_requestedVersion != nil) {
+            if (![installer isKindOfClass:SUPlainInstaller.class]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self cleanupAndExitWithStatus:EXIT_FAILURE error:[NSError errorWithDomain:SUSparkleErrorDomain code:SUValidationError userInfo:@{ NSLocalizedDescriptionKey: @"The selected update is not an application." }]];
+                });
+                return;
+            }
+            ((SUPlainInstaller *)installer).requestedVersion = self->_requestedVersion;
+        }
+
         NSError *firstStageError = nil;
         if (![installer performInitialInstallation:&firstStageError]) {
             self->_installer = nil;
@@ -648,6 +674,11 @@ static const NSTimeInterval SUDisplayProgressTimeDelay = 0.7;
 - (void)finishInstallationAfterHostTermination SPU_OBJC_DIRECT
 {
     assert(self->_targetTerminated);
+
+    // A selected build requires an explicit relaunch, even if the host quits during extraction.
+    if (_requestedVersion != nil && !_shouldRelaunch) {
+        [self cleanupAndExitWithStatus:EXIT_SUCCESS error:nil];
+    }
     
     // Show our installer progress UI tool if only after a certain amount of time passes,
     // and if our installer is silent (i.e, doesn't show progress on its own)

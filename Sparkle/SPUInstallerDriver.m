@@ -11,6 +11,7 @@
 #import "SPUMessageTypes.h"
 #import "SPUXPCServiceInfo.h"
 #import "SPUUpdaterDelegate.h"
+#import "SPUUpdater.h"
 #import "SUAppcastItem.h"
 #import "SUAppcastItem+Private.h"
 #import "SULocalizations.h"
@@ -247,6 +248,10 @@
     
     SPUInstallationInputData *installationData = [[SPUInstallationInputData alloc] initWithRelaunchPath:pathToRelaunch hostBundlePath:_host.bundlePath updateURLBookmarkData:_updateURLBookmarkData installationType:_updateItem.installationType signatures:_updateItem.signatures decryptionPassword:decryptionPassword expectedVersion:_updateItem.versionString expectedContentLength:_updateItem.contentLength];
     
+    if ([(NSObject *)updater isKindOfClass:SPUUpdater.class]) {
+        installationData.requestedVersion = ((SPUUpdater *)updater).requestedUpdateItem.versionString;
+    }
+
     NSData *archivedData = SPUArchiveRootObjectSecurely(installationData);
     if (archivedData == nil) {
         [delegate installerIsRequestingAbortInstallWithError:[NSError errorWithDomain:SUSparkleErrorDomain code:SUInstallationError userInfo:@{ NSLocalizedDescriptionKey:@"An error occurred while encoding the installer parameters. Please try again later." }]];

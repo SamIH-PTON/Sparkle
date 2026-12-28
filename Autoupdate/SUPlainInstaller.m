@@ -32,6 +32,8 @@
     BOOL _canPerformSafeAtomicSwap;
 }
 
+@synthesize requestedVersion = _requestedVersion;
+
 - (instancetype)initWithHost:(SUHost *)host bundlePath:(NSString *)bundlePath installationPath:(NSString *)installationPath
 {
     self = [super init];
@@ -320,6 +322,21 @@
     return YES;
 }
 
++ (BOOL)canInstallVersion:(NSString *)updateVersion bundleIdentifier:(NSString *)bundleIdentifier forHost:(SUHost *)host requestedVersion:(nullable NSString *)requestedVersion
+{
+    if (![updateVersion isKindOfClass:NSString.class] || updateVersion.length == 0) {
+        return NO;
+    }
+    NSComparisonResult order = [[SUStandardVersionComparator defaultComparator] compareVersion:host.version toVersion:updateVersion];
+    if (requestedVersion == nil) {
+        return order != NSOrderedDescending;
+    }
+    if (![requestedVersion isEqualToString:updateVersion] || ![host.bundle.bundleIdentifier isEqualToString:bundleIdentifier]) {
+        return NO;
+    }
+    return order == NSOrderedAscending || (order == NSOrderedDescending && [host boolForInfoDictionaryKey:@"SUAllowManualVersionSwitching"]);
+}
+
 - (BOOL)performInitialInstallation:(NSError * __autoreleasing *)error
 {
     // Prevent malicious downgrades
@@ -330,12 +347,14 @@
     SUHost *updateHost = [[SUHost alloc] initWithBundle:bundle];
     NSString *updateVersion = [updateHost objectForInfoDictionaryKey:(__bridge NSString *)kCFBundleVersionKey];
     
-    id<SUVersionComparison> comparator = [[SUStandardVersionComparator alloc] init];
-    if (!updateVersion || [comparator compareVersion:hostVersion toVersion:updateVersion] == NSOrderedDescending) {
+    if (![SUPlainInstaller canInstallVersion:updateVersion bundleIdentifier:bundle.bundleIdentifier forHost:_host requestedVersion:_requestedVersion]) {
         
         if (error != NULL) {
             NSString *errorMessage = [NSString stringWithFormat:@"For security reasons, updates that downgrade version of the application are not allowed. Refusing to downgrade app from version %@ to %@. Aborting update.", hostVersion, updateVersion];
             
+            if (_requestedVersion != nil) {
+                errorMessage = @"The extracted application does not match the selected build or this host does not permit switching versions.";
+            }
             *error = [NSError errorWithDomain:SUSparkleErrorDomain code:SUDowngradeError userInfo:@{ NSLocalizedDescriptionKey: errorMessage }];
         }
         
